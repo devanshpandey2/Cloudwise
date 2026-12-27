@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { estimateWorkload, validateWorkload } from '../../shared/engine.js';
 import { DEFAULT_WORKLOAD } from '../../shared/rateCard.js';
-import { api } from '../lib/api.js';
+import { api, getApiBase, setApiBase } from '../lib/api.js';
 
 const AppContext = createContext(null);
 const STORAGE_KEY = 'cloudwise:workload:v1';
@@ -117,11 +117,30 @@ export function AppProvider({ children }) {
     }
   }, []);
 
+  // When the frontend and API are on different hosts (for example Vercel + Render),
+  // a missing VITE_API_URL makes /api/* return 404 on the frontend host. Ask once for
+  // the backend URL, store it in localStorage, and retry the request.
+  const ensureApiBase = useCallback(async () => {
+    if (getApiBase()) return true;
+    const entered = window.prompt(
+      'Enter the CloudWise backend URL (for example https://cloudwise-api.onrender.com). Leave empty to use this site only.',
+    );
+    if (!entered) return false;
+    setApiBase(entered.trim());
+    return true;
+  }, []);
+
   const refreshScenarios = useCallback(async () => {
     setScenariosLoading(true);
     setScenariosError(null);
     try {
-      const data = await api.listScenarios();
+      let data;
+      try {
+        data = await api.listScenarios();
+      } catch (error) {
+        if (error?.status === 404 && (await ensureApiBase())) data = await api.listScenarios();
+        else throw error;
+      }
       setScenarios(data.scenarios || []);
       if (data.storage) {
         setHealth((previous) => (previous ? { ...previous, database: data.storage } : previous));
@@ -134,7 +153,7 @@ export function AppProvider({ children }) {
     } finally {
       setScenariosLoading(false);
     }
-  }, []);
+  }, [ensureApiBase]);
 
   useEffect(() => {
     refreshHealth();
@@ -164,7 +183,14 @@ export function AppProvider({ children }) {
       setSaving(true);
       try {
         const payload = { ...workload, ...(nameOverride ? { name: nameOverride } : {}) };
-        const data = await api.saveScenario(payload);
+        let data;
+        try {
+          data = await api.saveScenario(payload);
+        } catch (error) {
+          if (error?.status === 404 && !(await ensureApiBase())) throw error;
+          if (error?.status === 404) data = await api.saveScenario(payload);
+          else throw error;
+        }
         const saved = data.scenario;
         setScenarios((previous) => [saved, ...previous.filter((item) => item.id !== saved.id)]);
         setApiStatus('online');
@@ -178,7 +204,7 @@ export function AppProvider({ children }) {
         setSaving(false);
       }
     },
-    [workload, addToast, refreshHealth],
+    [workload, addToast, refreshHealth, ensureApiBase],
   );
 
   const deleteScenario = useCallback(
@@ -234,7 +260,13 @@ export function AppProvider({ children }) {
     const created = [];
     try {
       for (const demo of demos) {
-        const data = await api.saveScenario(demo);
+        let data;
+        try {
+          data = await api.saveScenario(demo);
+        } catch (error) {
+          if (error?.status === 404 && (await ensureApiBase())) data = await api.saveScenario(demo);
+          else throw error;
+        }
         created.push(data.scenario);
       }
       setScenarios((previous) => [...created, ...previous]);
@@ -248,7 +280,7 @@ export function AppProvider({ children }) {
     } finally {
       setSeeding(false);
     }
-  }, [addToast, refreshHealth]);
+  }, [addToast, refreshHealth, ensureApiBase]);
 
   const toggleCompare = useCallback(
     (id) => {

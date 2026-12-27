@@ -1,9 +1,35 @@
-export const API_BASE = (import.meta.env.VITE_API_URL || '').replace(/\/$/, '');
+const STORAGE_KEY = 'cloudwise:api-base';
+
+export function getApiBase() {
+  const env = (import.meta.env.VITE_API_URL || '').replace(/\/$/, '');
+  if (env) return env;
+  try {
+    const stored = (window.localStorage.getItem(STORAGE_KEY) || '').replace(/\/$/, '');
+    if (stored) return stored;
+  } catch {
+    // Private mode can block localStorage.
+  }
+  return '';
+}
+
+export function setApiBase(url) {
+  const clean = String(url || '').trim().replace(/\/$/, '');
+  try {
+    if (clean) window.localStorage.setItem(STORAGE_KEY, clean);
+    else window.localStorage.removeItem(STORAGE_KEY);
+  } catch {
+    // Ignore storage errors; the in-memory value still applies for this session.
+  }
+  return clean;
+}
+
+export const API_BASE = getApiBase();
 
 export async function apiRequest(path, { method = 'GET', body, headers, signal } = {}) {
+  const base = getApiBase();
   let response;
   try {
-    response = await fetch(`${API_BASE}${path}`, {
+    response = await fetch(`${base}${path}`, {
       method,
       headers: {
         ...(body ? { 'Content-Type': 'application/json' } : {}),
@@ -16,6 +42,7 @@ export async function apiRequest(path, { method = 'GET', body, headers, signal }
     if (error.name === 'AbortError') throw error;
     const wrapped = new Error('The CloudWise API is not reachable.');
     wrapped.cause = error;
+    wrapped.status = 0;
     throw wrapped;
   }
 
